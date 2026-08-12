@@ -15,6 +15,7 @@ AI 在对话中需要 WoWs 数据时会自动调用下列工具，就像查询�
 """
 from __future__ import annotations
 
+import asyncio
 import datetime
 import os
 import sys
@@ -121,81 +122,105 @@ class WwsQueryToolPlugin(Star):
 
     @filter.llm_tool(name="wows_search_player")
     async def wows_search_player_tool(
-        self, event: AstrMessageEvent, nickname: str
+        self, event: AstrMessageEvent, nickname: str, region: str = ""
     ) -> str:
-        """在战舰世界（World of Warships / WoWs）中按昵称前缀搜索玩家，返回匹配的候选玩家列表（含昵称与 account_id）。
-        何时使用：当用户想查询某个玩家的信息时，应先调用此工具获取 account_id。若用户未提供玩家昵称，应先询问用户的游戏昵称再调用本工具。
-        返回内容：若干候选玩家的昵称和 account_id。拿到 account_id 后，可调用 wows_get_player_info 查询完整战绩，或调用 wows_get_player_ship_stats 查询船只战绩。
-        若未找到匹配玩家，可建议用户更换更短或更常见的前缀重试。
+        """在战舰世界（World of Warships / WoWs）中按昵称前缀搜索玩家。优先查指定区服（或默认区服），未找到时自动跨服查询其他区服。
+        何时使用：当用户想查询某个玩家的信息时，应先调用此工具获取 account_id 和 region。若用户未提供玩家昵称，应先询问。
+        区服策略：可传入 region 指定区服（asia/eu/na）；不传则先查默认区服，未找到自动跨服查其他区服。
+        返回内容：候选玩家的昵称、account_id 和区服。拿到后可调用 wows_get_player_info 查询完整战绩。
 
         Args:
-            nickname(string): 玩家昵称或昵称前缀（区分大小写，至少 3 个字符，从用户消息中提取玩家提到的昵称）
+            nickname(string): 玩家昵称或昵称前缀（至少 3 字符，从用户消息中提取）
+            region(string): 区服（asia/eu/na），可选。不传则先查默认区服，未找到再跨服
         """
         try:
             client = self._ensure_client()
         except RuntimeError as e:
             return f"[查询失败] {e}"
+        default_region = self.config.get("region", "asia")
+        target = region.strip() if region and region.strip() else default_region
+        # 先查指定/默认区服
         try:
-            players = await client.search_player(nickname, limit=10, search_type="startswith")
+            players = await client.search_player(nickname, limit=10, search_type="startswith", region=target)
         except WowsAPIError as e:
             return f"[查询失败] 搜索玩家失败：{e}"
-        if not players:
-            return (
-                f"未找到昵称以「{nickname}」开头的玩家。"
-                "可尝试更换更短或更常见的前缀。"
-            )
-        lines = [f"找到 {len(players)} 个候选玩家："]
-        for idx, p in enumerate(players, 1):
-            lines.append(f"{idx}. 昵称: {p['nickname']}, account_id: {p['account_id']}")
-        lines.append("提示：将 account_id 传给 wows_get_player_info 可查询完整战绩。")
-        return "\n".join(lines)
+        if players:
+            lines = [f"[{target}] 找到 {len(players)} 个候选玩家："]
+            for idx, p in enumerate(players[:10], 1):
+                lines.append(f"{idx}. {p['nickname']} (account_id={p['account_id']}, region={target})")
+            lines.append("提示：将 account_id 和 region 传给 wows_get_player_info 可查询完整战绩。")
+            return "\n".join(lines)
+        # 默认区服没找到，跨服查其他区服（仅当未指定 region 时）
+        if not (region and region.strip()):
+            other = [r for r in ("asia", "eu", "na") if r != target]
+            async def _search(r):
+                try:
+                    return r, await client.search_player(nickname, limit=5, search_type="startswith", region=r)
+                except WowsAPIError:
+                    return r, []
+            results = await asyncio.gather(*[_search(r) for r in other])
+            all_players = []
+            for r, ps in results:
+                for p in ps:
+                    all_players.append({"nickname": p["nickname"], "account_id": p["account_id"], "region": r})
+            if all_players:
+                lines = [f"默认区服({target})未找到，跨服查到 {len(all_players)} 个候选玩家："]
+                for idx, p in enumerate(all_players[:10], 1):
+                    lines.append(f"{idx}. [{p['region']}] {p['nickname']} (account_id={p['account_id']})")
+                lines.append("提示：将 account_id 和 region 传给 wows_get_player_info 可查询完整战绩。")
+                return "\n".join(lines)
+        return f"未找到昵称以「{nickname}」开头的玩家。"
 
     @filter.llm_tool(name="wows_get_player_info")
     async def wows_get_player_info_tool(
-        self, event: AstrMessageEvent, account_id: str
+        self, event: AstrMessageEvent, account_id: str, region: str = ""
     ) -> str:
         """按 account_id 查询战舰世界（WoWs）玩家的详细战绩，包括总场次、PVP 单人/双人/三人组队胜率与场均伤害、排位战绩、PVE/行动/公会战等分类数据。
         何时使用：当用户想了解某个玩家的整体实力、战斗数据、胜率、场次等概况时调用。
-        重要：account_id 是纯数字 ID（如 2021222500），不是玩家昵称。若只有昵称，必须先调用 wows_search_player 搜索获取 account_id，不可用昵称代替。
-        返回内容：玩家的分类战绩数据（PVP/排位/其他模式分开）。若玩家隐藏了游戏档案，会明确提示该玩家已隐藏档案。
+        重要：account_id 是纯数字 ID（如 2021222500），不是玩家昵称。若只有昵称，必须先调用 wows_search_player 搜索获取 account_id 和 region。
+        返回内容：玩家的分类战绩数据（PVP/排位/其他模式分开）。若玩家隐藏了游戏档案，会明确提示。
         注意：本工具返回的是玩家整体战绩；若用户想了解某艘具体船只的战绩，请改用 wows_get_player_ship_stats。
 
         Args:
-            account_id(string): 玩家的 account_id（纯数字字符串，如 2021222500，从 wows_search_player 的返回结果中获取）
+            account_id(string): 玩家的 account_id（纯数字字符串，从 wows_search_player 的返回结果中获取）
+            region(string): 玩家所在区服（asia/eu/na，从 wows_search_player 结果获取。不传则用默认区服）
         """
         try:
             client = self._ensure_client()
         except RuntimeError as e:
             return f"[查询失败] {e}"
+        r = region.strip() if region and region.strip() else self.config.get("region", "asia")
         try:
-            info = await client.get_player_info(account_id, extra=DEFAULT_PLAYER_EXTRA)
+            info = await client.get_player_info(account_id, extra=DEFAULT_PLAYER_EXTRA, region=r)
         except WowsAPIError as e:
             return f"[查询失败] 获取玩家详情失败：{e}"
         if not info:
-            return f"[查询失败] 未找到 account_id 为 {account_id} 的玩家。"
+            return f"[查询失败] 未找到 account_id 为 {account_id} 的玩家（区服 {r}）。"
         return self._fmt_player_detail(info)
 
     @filter.llm_tool(name="wows_get_player_ship_stats")
     async def wows_get_player_ship_stats_tool(
-        self, event: AstrMessageEvent, account_id: str, ship_id: str
+        self, event: AstrMessageEvent, account_id: str, region: str = "", ship_id: str = ""
     ) -> str:
         """查询战舰世界（WoWs）玩家在某艘（或所有）船只上的战绩统计，按 PVP 单人/双人/三人、排位、其他模式分类展示。
         何时使用：当用户想了解某个玩家在特定船只上的表现（如"他用岛风打得怎么样"），或想浏览该玩家所有船只的战绩概览时调用。
-        重要：account_id 是纯数字 ID，不是玩家昵称。若只有昵称，必须先调用 wows_search_player 获取 account_id。
-        参数 ship_id 可选：传入具体 ship_id 时只返回该船战绩；不传或留空时返回玩家所有船只的战绩摘要（按场次降序，最多 20 艘）。ship_id 可通过 wows_search_ship 工具获取。
+        重要：account_id 是纯数字 ID，不是玩家昵称。若只有昵称，必须先调用 wows_search_player 获取 account_id 和 region。
+        参数 ship_id 可选：传入具体 ship_id 时只返回该船战绩；不传或留空时返回玩家所有船只的战绩摘要（按场次降序，最多 20 艘）。
 
         Args:
             account_id(string): 玩家的 account_id（纯数字字符串，从 wows_search_player 的返回结果中获取）
+            region(string): 玩家所在区服（asia/eu/na，从 wows_search_player 结果获取。不传则用默认区服）
             ship_id(string): 船只的 ship_id（数字字符串）。可选，留空则返回玩家所有船只的战绩摘要
         """
         try:
             client = self._ensure_client()
         except RuntimeError as e:
             return f"[查询失败] {e}"
+        r = region.strip() if region and region.strip() else self.config.get("region", "asia")
         sid = ship_id.strip() if ship_id else None
         try:
             ships = await client.get_player_ship_stats(
-                account_id, ship_id=sid, extra=DEFAULT_SHIP_EXTRA
+                account_id, ship_id=sid, extra=DEFAULT_SHIP_EXTRA, region=r
             )
         except WowsAPIError as e:
             return f"[查询失败] 获取船只战绩失败：{e}"
@@ -211,7 +236,8 @@ class WwsQueryToolPlugin(Star):
     ) -> str:
         """在战舰世界（WoWs）船只百科中按名称关键词搜索船只，返回匹配船只的等级、国籍、类型、ship_id 及核心参数（血量、射程、装填、航速、隐蔽等）。
         何时使用：当用户询问某艘船的信息（如"岛风是什么级别的"、"大和的射程多少"、"有没有叫 XX 的船"）时调用。也可用于从船名获取 ship_id，再配合 wows_get_player_ship_stats 查询玩家在该船上的战绩。
-        返回内容：匹配船只的概要信息（文本格式）。若无匹配会明确告知。注意：本工具查询的是船只本身的百科数据，不是玩家战绩。
+        返回内容：匹配船只的概要信息（文本格式）。若无匹配会明确告知。
+        重要：返回的是白板数据（不含升级品和舰长技能加成），实际数值会受配置影响。回复用户时应说明这是基础数据。注意：本工具查询的是船只本身的百科数据，不是玩家战绩。
 
         Args:
             keyword(string): 船只名称关键词（英文名或部分名称，如 Shimakaze、Yamato、Montana）
@@ -236,42 +262,75 @@ class WwsQueryToolPlugin(Star):
         lines = [f"找到 {len(matched)} 艘匹配船只（最多展示 10 艘）："]
         for s in matched[:10]:
             lines.append(self._fmt_ship_brief(s))
+        lines.append("（以上为白板数据，不含升级品和舰长技能加成，实际数值会受配置影响）")
         return "\n".join(lines)
 
     @filter.llm_tool(name="wows_search_clan")
     async def wows_search_clan_tool(
-        self, event: AstrMessageEvent, name: str
+        self, event: AstrMessageEvent, name: str, region: str = ""
     ) -> str:
-        """在战舰世界（WoWs）中按名称或标签搜索公会（Clan），返回匹配度最高公会的详细信息，包括标签、名称、clan_id、成员数、指挥官、简介、创建时间等。
-        何时使用：当用户询问某个公会（如"XX 公会有多少人"、"带 [TAG] 标签的公会"、"某个公会的指挥官是谁"）时调用。支持传入带方括号或不带方括号的标签。
-        返回内容：匹配公会的详细信息（文本格式）。若未找到会明确告知。若返回多个候选，会列出候选列表供用户确认。
+        """在战舰世界（WoWs）中按名称或标签搜索公会（Clan）。优先查指定区服（或默认区服），未找到时自动跨服查询其他区服。
+        何时使用：当用户询问某个公会（如"XX 公会有多少人"、"带 [TAG] 标签的公会"）时调用。
+        区服策略：可传入 region 指定区服（asia/eu/na）；不传则先查默认区服，未找到自动跨服。
+        返回内容：匹配公会的详细信息（含标签、名称、成员数、指挥官等），标注所在区服。
 
         Args:
-            name(string): 公会名称或标签（可包含或不包含方括号，如 "ABC" 或 "[ABC]"，至少 2 个字符）
+            name(string): 公会名称或标签（可含或不含方括号，如 "ABC" 或 "[ABC]"，至少 2 字符）
+            region(string): 区服（asia/eu/na），可选。不传则先查默认区服，未找到再跨服
         """
         try:
             client = self._ensure_client()
         except RuntimeError as e:
             return f"[查询失败] {e}"
+        default_region = self.config.get("region", "asia")
+        target = region.strip() if region and region.strip() else default_region
+        # 先查指定/默认区服
         try:
-            clans = await client.search_clan(name, limit=10)
+            clans = await client.search_clan(name, limit=10, region=target)
         except WowsAPIError as e:
             return f"[查询失败] 搜索公会失败：{e}"
-        if not clans:
-            return f"未找到名称或标签包含「{name}」的公会。"
-        # 取第一个返回详情，其余作为候选列出
-        first = clans[0]
-        try:
-            info = await client.get_clan_info(first["clan_id"], extra="members")
-        except WowsAPIError as e:
-            return f"[查询失败] 获取公会详情失败：{e}"
-        lines = [self._fmt_clan_detail(info)]
-        if len(clans) > 1:
-            lines.append("")
-            lines.append(f"其它候选公会（共 {len(clans) - 1} 个）：")
-            for c in clans[1:6]:
-                lines.append(f"- [{c.get('tag', '')}] {c.get('name', '')} (clan_id={c.get('clan_id')})")
-        return "\n".join(lines)
+        if clans:
+            first = clans[0]
+            try:
+                info = await client.get_clan_info(first["clan_id"], extra="members", region=target)
+            except WowsAPIError as e:
+                return f"[查询失败] 获取公会详情失败：{e}"
+            lines = [f"[{target}] " + self._fmt_clan_detail(info)]
+            if len(clans) > 1:
+                lines.append("")
+                lines.append(f"其它候选公会（共 {len(clans) - 1} 个）：")
+                for c in clans[1:6]:
+                    lines.append(f"- [{c.get('tag', '')}] {c.get('name', '')} (clan_id={c.get('clan_id')})")
+            return "\n".join(lines)
+        # 默认区服没找到，跨服查其他区服
+        if not (region and region.strip()):
+            other = [r for r in ("asia", "eu", "na") if r != target]
+            async def _search(r):
+                try:
+                    return r, await client.search_clan(name, limit=5, region=r)
+                except WowsAPIError:
+                    return r, []
+            results = await asyncio.gather(*[_search(r) for r in other])
+            all_clans = []
+            for r, cs in results:
+                for c in cs:
+                    c["region"] = r
+                    all_clans.append(c)
+            if all_clans:
+                first = all_clans[0]
+                try:
+                    info = await client.get_clan_info(first["clan_id"], extra="members", region=first["region"])
+                except WowsAPIError as e:
+                    return f"[查询失败] 获取公会详情失败：{e}"
+                lines = [f"默认区服({target})未找到，跨服查到 {len(all_clans)} 个公会："]
+                lines.append(f"[{first['region']}] " + self._fmt_clan_detail(info))
+                if len(all_clans) > 1:
+                    lines.append("")
+                    lines.append(f"其它候选公会（共 {len(all_clans) - 1} 个）：")
+                    for c in all_clans[1:6]:
+                        lines.append(f"- [{c['region']}] [{c.get('tag', '')}] {c.get('name', '')}")
+                return "\n".join(lines)
+        return f"未找到名称或标签包含「{name}」的公会。"
 
     # ================================================================
     #  格式化辅助（供 LLM 工具使用，返回结构化文本）

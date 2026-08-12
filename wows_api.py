@@ -90,6 +90,7 @@ class WowsAPIClient:
         method_block: str,
         method_name: str,
         *,
+        region: Optional[str] = None,
         cache_key: Optional[str] = None,
         **params: Any,
     ) -> Any:
@@ -98,6 +99,7 @@ class WowsAPIClient:
         Args:
             method_block: 方法块名，如 account / encyclopedia / ships / clans
             method_name: 方法名，如 list / info / stats
+            region: 指定区服（asia/eu/na），为 None 时用客户端默认区服
             cache_key: 若提供且 cache_ttl>0，则启用缓存
             **params: 查询参数
         """
@@ -106,7 +108,8 @@ class WowsAPIClient:
             if hit and time.time() - hit[0] < self.cache_ttl:
                 return hit[1]
 
-        url = f"{self.base_url}/wows/{method_block}/{method_name}/"
+        base = REGION_BASE_URL.get(region, self.base_url) if region else self.base_url
+        url = f"{base}/wows/{method_block}/{method_name}/"
         params.setdefault("application_id", self.application_id)
         params.setdefault("language", self.language)
 
@@ -155,6 +158,7 @@ class WowsAPIClient:
         nickname: str,
         limit: int = 10,
         search_type: str = "startswith",
+        region: Optional[str] = None,
     ) -> list[dict]:
         """搜索玩家列表。
 
@@ -162,9 +166,11 @@ class WowsAPIClient:
             nickname: 玩家昵称（startswith 模式至少 3 字符，exact 可逗号分隔多个）
             limit: 返回条数，上限 100
             search_type: startswith / exact
+            region: 指定区服，None 用默认
         """
         data = await self._request(
             "account", "list",
+            region=region,
             search=nickname,
             type=search_type,
             limit=min(limit, 100),
@@ -175,15 +181,18 @@ class WowsAPIClient:
         self,
         account_id: AccountId,
         extra: str = DEFAULT_PLAYER_EXTRA,
+        region: Optional[str] = None,
     ) -> dict:
         """获取玩家详情及战绩。
 
         Args:
             account_id: 玩家 ID，支持单个或列表（最多 100）
             extra: 额外字段，用于开启分模式战绩
+            region: 指定区服，None 用默认
         """
         data = await self._request(
             "account", "info",
+            region=region,
             account_id=account_id,
             extra=extra or None,
         )
@@ -192,9 +201,9 @@ class WowsAPIClient:
             return result
         return result.get(str(account_id), {})
 
-    async def get_player_achievements(self, account_id: AccountId) -> dict:
+    async def get_player_achievements(self, account_id: AccountId, region: Optional[str] = None) -> dict:
         """获取玩家成就。"""
-        data = await self._request("account", "achievements", account_id=account_id)
+        data = await self._request("account", "achievements", region=region, account_id=account_id)
         result = data.get("data", {}) or {}
         if isinstance(account_id, (list, tuple)):
             return result
@@ -229,6 +238,7 @@ class WowsAPIClient:
         account_id: AccountId,
         ship_id: Union[int, str, list, None] = None,
         extra: str = DEFAULT_SHIP_EXTRA,
+        region: Optional[str] = None,
     ) -> list[dict]:
         """获取玩家每艘船的战绩统计。
 
@@ -236,13 +246,14 @@ class WowsAPIClient:
             account_id: 玩家 ID
             ship_id: 指定船只 ID（可选，支持列表最多 100）
             extra: 额外字段，开启分模式战绩
+            region: 指定区服，None 用默认
         """
         params: dict[str, Any] = {"account_id": account_id}
         if ship_id is not None:
             params["ship_id"] = ship_id
         if extra:
             params["extra"] = extra
-        data = await self._request("ships", "stats", **params)
+        data = await self._request("ships", "stats", region=region, **params)
         result = data.get("data", {}) or {}
         return result.get(str(account_id), []) or []
 
@@ -316,15 +327,17 @@ class WowsAPIClient:
 
     # ==================== 公会相关 ====================
 
-    async def search_clan(self, search: str, limit: int = 10) -> list[dict]:
+    async def search_clan(self, search: str, limit: int = 10, region: Optional[str] = None) -> list[dict]:
         """搜索公会。
 
         Args:
             search: 公会名称或标签的一部分（至少 2 字符）
             limit: 返回条数，上限 100
+            region: 指定区服，None 用默认
         """
         data = await self._request(
             "clans", "list",
+            region=region,
             search=search,
             limit=min(limit, 100),
         )
@@ -334,15 +347,18 @@ class WowsAPIClient:
         self,
         clan_id: AccountId,
         extra: str = "members",
+        region: Optional[str] = None,
     ) -> dict:
         """获取公会详情。
 
         Args:
             clan_id: 公会 ID（支持列表最多 100）
             extra: 额外字段，members 返回成员详情
+            region: 指定区服，None 用默认
         """
         data = await self._request(
             "clans", "info",
+            region=region,
             clan_id=clan_id,
             extra=extra or None,
         )

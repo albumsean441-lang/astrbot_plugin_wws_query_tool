@@ -205,3 +205,6 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# 本地验证用临时依赖目录（pip install --target 生成，勿上传）
+libs/

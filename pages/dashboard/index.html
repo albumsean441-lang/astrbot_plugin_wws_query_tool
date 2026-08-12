@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WoWs 战绩查询</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-icon">⚓</span>
+      <div class="brand-text">
+        <h1>WoWs 战绩查询</h1>
+        <p class="brand-sub" id="status-text">正在检查配置…</p>
+      </div>
+    </div>
+    <div class="status-badge" id="status-badge">检测中</div>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="player">玩家查询</button>
+    <button class="tab" data-tab="ship">船只百科</button>
+    <button class="tab" data-tab="clan">公会查询</button>
+  </nav>
+
+  <main class="content">
+    <!-- 未配置提示 -->
+    <section class="config-tip" id="config-tip" hidden>
+      <div class="tip-card">
+        <h3>⚠️ 未配置 WG Application ID</h3>
+        <p>当前查询功能不可用。请在 <strong>AstrBot 管理后台 → 插件管理 → 本插件 → 配置</strong> 中填写 <code>wg_app_id</code>。</p>
+        <p class="tip-link">申请地址：<a href="https://developers.wargaming.net/applications/" target="_blank" rel="noopener">developers.wargaming.net/applications</a>（选择 Standalone 类型）</p>
+      </div>
+    </section>
+
+    <!-- 玩家查询 -->
+    <section class="panel active" id="panel-player">
+      <div class="search-bar">
+        <input type="text" id="player-input" placeholder="输入玩家昵称（至少 3 个字符）" />
+        <button id="player-search-btn" class="btn primary">搜索</button>
+      </div>
+      <div class="result-area">
+        <div class="result-list" id="player-list"></div>
+        <div class="detail-card" id="player-detail"></div>
+      </div>
+    </section>
+
+    <!-- 船只百科 -->
+    <section class="panel" id="panel-ship">
+      <div class="filter-bar">
+        <select id="ship-nation">
+          <option value="">全部国家</option>
+          <option value="japan">日本</option>
+          <option value="usa">美国</option>
+          <option value="germany">德国</option>
+          <option value="ussr">苏联</option>
+          <option value="uk">英国</option>
+          <option value="france">法国</option>
+          <option value="italy">意大利</option>
+          <option value="pan_asia">泛亚</option>
+          <option value="pan_america">泛美</option>
+          <option value="europe">泛欧</option>
+          <option value="commonwealth">英联邦</option>
+          <option value="netherlands">荷兰</option>
+          <option value="spain">西班牙</option>
+        </select>
+        <select id="ship-type">
+          <option value="">全部类型</option>
+          <option value="Destroyer">驱逐舰</option>
+          <option value="Cruiser">巡洋舰</option>
+          <option value="Battleship">战列舰</option>
+          <option value="AirCarrier">航空母舰</option>
+          <option value="Submarine">潜艇</option>
+          <option value="Auxiliary">辅助船</option>
+        </select>
+        <input type="text" id="ship-keyword" placeholder="船名关键词筛选" />
+        <button id="ship-search-btn" class="btn primary">查询</button>
+        <div class="pager">
+          <button id="ship-prev" class="btn ghost">上一页</button>
+          <span id="ship-page-info">1 / ?</span>
+          <button id="ship-next" class="btn ghost">下一页</button>
+        </div>
+      </div>
+      <div class="result-area">
+        <div class="result-list" id="ship-list"></div>
+        <div class="detail-card" id="ship-detail"></div>
+      </div>
+    </section>
+
+    <!-- 公会查询 -->
+    <section class="panel" id="panel-clan">
+      <div class="search-bar">
+        <input type="text" id="clan-input" placeholder="输入公会名称或标签（至少 2 个字符）" />
+        <button id="clan-search-btn" class="btn primary">搜索</button>
+      </div>
+      <div class="result-area">
+        <div class="result-list" id="clan-list"></div>
+        <div class="detail-card" id="clan-detail"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

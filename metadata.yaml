@@ -1,6 +1,6 @@
-name: helloworld # 插件唯一识别名，以 astrbot_plugin_ 前缀开头
-display_name: helloworld # 用于展示的名字，可以是方便人类阅读的名字（需要版本 >= v4.5.0，低版本不会报错，请放心填写）
-desc: AstrBot 插件示例。 # 插件简短描述
-version: v1.3.0 # 插件版本号。格式：v1.1.1 或者 v1.1
-author: Soulter # 作者
-repo: https://github.com/Soulter/helloworld # 插件的仓库地址
+name: astrbot_plugin_wws_query_tool # 插件唯一识别名，与仓库名一致
+display_name: WoWs 数据查询工具集 # 展示名
+desc: 以 LLM 工具形式向主 AI 提供战舰世界(World of Warships)数据查询能力（玩家战绩/船只数据/公会信息），AI 可在对话中自动调用，附带 WEBUI 面板。
+version: v0.2.0 # 插件版本号
+author: albumsean441-lang # 作者
+repo: https://github.com/albumsean441-lang/astrbot_plugin_wws_query_tool # 仓库地址

@@ -1,0 +1,37 @@
+{
+  "wg_app_id": {
+    "description": "Wargaming API Application ID",
+    "type": "string",
+    "hint": "在 https://developers.wargaming.net/applications/ 申请，选择 Standalone 类型。可事后填写，留空时插件加载但查询功能不可用。",
+    "obvious_hint": true,
+    "default": "",
+    "required": true
+  },
+  "region": {
+    "description": "游戏区服",
+    "type": "string",
+    "options": ["asia", "eu", "na"],
+    "hint": "asia=亚服, eu=欧服, na=美服（俄服已不归WG管理，不支持）",
+    "default": "asia"
+  },
+  "language": {
+    "description": "返回数据语言",
+    "type": "string",
+    "options": ["zh-cn", "zh-tw", "en", "ja", "ru", "de", "fr", "es", "th"],
+    "default": "zh-cn"
+  },
+  "request_timeout": {
+    "description": "请求超时(秒)",
+    "type": "int",
+    "default": 10,
+    "min": 1,
+    "max": 60
+  },
+  "cache_ttl": {
+    "description": "百科数据缓存时长(秒)，0 表示不缓存",
+    "type": "int",
+    "default": 3600,
+    "min": 0,
+    "max": 86400
+  }
+}
